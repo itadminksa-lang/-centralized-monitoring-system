@@ -1,0 +1,6 @@
+{
+  "name": "Centralized Printer Monitoring System",
+  "description": "Enterprise multi-tenant centralized printer and branch infrastructure monitoring system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

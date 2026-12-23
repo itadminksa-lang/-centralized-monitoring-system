@@ -1,0 +1,12 @@
+# Windows Python Printer Monitoring Agent Requirements
+# Minimal, lightweight dependencies for continuous background operation
+
+# Environment variable configuration
+python-dotenv>=1.0.0
+
+# HTTPS client for future secure API communication (Phase 2 Part 3+)
+requests>=2.31.0
+
+# Windows-specific system and printer APIs (installed automatically on Windows)
+pywin32>=306; platform_system == "Windows"
+WMI>=1.5.1; platform_system == "Windows"
