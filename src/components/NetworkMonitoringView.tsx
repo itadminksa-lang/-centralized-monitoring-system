@@ -28,6 +28,7 @@ import { BranchMonitoringItem, PrinterMonitoringItem } from '../types/monitoring
 import { normalizeCityName, getCityMetadata, SAUDI_CITIES } from '../utils/cityUtils.js';
 import { exportFleetExcelXml, exportFleetCsv } from '../utils/exportUtils.js';
 import { getAdminAuthHeaders } from '../services/adminApi.js';
+import { AdminUnlockBanner, isAuthSyncError } from './AdminUnlockBanner.js';
 import { loadBranchNetworkData } from '../data/branchNetworkSeed.js';
 import { BranchNetworkView } from './network/BranchNetworkView.js';
 
@@ -71,7 +72,8 @@ export const NetworkMonitoringView: React.FC<NetworkMonitoringViewProps> = ({
   const [filterQuery, setFilterQuery] = useState('');
   const [recentCommands, setRecentCommands] = useState<any[]>([]);
   const [queueingBranchCode, setQueueingBranchCode] = useState<string | null>(null);
-  const [queueFeedback, setQueueFeedback] = useState<string | null>(null);
+  const [lastQueuedBranchCode, setLastQueuedBranchCode] = useState<string | null>(null);
+  const [queueFeedback, setQueueFeedback] = useState<{ text: string; isError: boolean } | null>(null);
 
   // Default ISP mapping based on Saudi city
   const getDefaultIspForCity = (cityName: string): string => {
@@ -210,6 +212,7 @@ export const NetworkMonitoringView: React.FC<NetworkMonitoringViewProps> = ({
 
   const handleQueueBranchSpeedtest = async (branchCode: string) => {
     setQueueingBranchCode(branchCode);
+    setLastQueuedBranchCode(branchCode);
     setQueueFeedback(null);
     try {
       const res = await fetch(
@@ -222,14 +225,20 @@ export const NetworkMonitoringView: React.FC<NetworkMonitoringViewProps> = ({
       );
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(body?.error?.message || 'Failed to queue remote speedtest');
+        throw new Error(
+          body?.error?.message || `Failed to queue remote speedtest (HTTP ${res.status})`
+        );
       }
-      setQueueFeedback(
-        `Queued remote speedtest (${body.data?.id || 'pending'}) for branch ${branchCode}.`
-      );
+      setQueueFeedback({
+        text: `Queued remote speedtest (${body.data?.id || 'pending'}) for branch ${branchCode}.`,
+        isError: false,
+      });
       await fetchRecentCommands();
     } catch (err: any) {
-      setQueueFeedback(err?.message || 'Could not queue branch speedtest.');
+      setQueueFeedback({
+        text: err?.message || 'Could not queue branch speedtest.',
+        isError: true,
+      });
     } finally {
       setQueueingBranchCode(null);
     }
@@ -649,8 +658,14 @@ export const NetworkMonitoringView: React.FC<NetworkMonitoringViewProps> = ({
           </div>
           <div className="flex items-center gap-2">
             {queueFeedback && (
-              <span className="text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
-                {queueFeedback}
+              <span
+                className={`text-[11px] font-medium ${
+                  queueFeedback.isError
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-indigo-600 dark:text-indigo-400'
+                }`}
+              >
+                {queueFeedback.text}
               </span>
             )}
             <button
@@ -662,6 +677,20 @@ export const NetworkMonitoringView: React.FC<NetworkMonitoringViewProps> = ({
             </button>
           </div>
         </div>
+
+        {queueFeedback?.isError && isAuthSyncError(queueFeedback.text) && (
+          <AdminUnlockBanner
+            compact
+            message={queueFeedback.text}
+            onUnlocked={async () => {
+              if (lastQueuedBranchCode) {
+                await handleQueueBranchSpeedtest(lastQueuedBranchCode);
+              } else {
+                await fetchRecentCommands();
+              }
+            }}
+          />
+        )}
 
         {recentCommands.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">

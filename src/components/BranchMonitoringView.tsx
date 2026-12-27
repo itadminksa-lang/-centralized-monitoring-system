@@ -31,6 +31,7 @@ import {
 } from '../utils/cityUtils.js';
 import { isBranchClosed } from '../utils/branchStatusHelper.js';
 import { getAdminAuthHeaders } from '../services/adminApi.js';
+import { AdminUnlockBanner, isAuthSyncError } from './AdminUnlockBanner.js';
 
 interface BranchMonitoringViewProps {
   branches: BranchMonitoringItem[];
@@ -276,73 +277,82 @@ export const BranchMonitoringView: React.FC<BranchMonitoringViewProps> = ({
 
       {/* Data Quality Banner for Mismatched Cities / Missing Cities */}
       {(metadataIssues.length > 0 || autoFixMessage) && (
-        <div className="p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs">
-          <div className="flex items-start gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-            <div className="space-y-0.5 min-w-0">
-              {metadataIssues.length > 0 ? (
-                <>
-                  <div className="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 flex-wrap">
-                    <span>
-                      {metadataIssues.length} branch{metadataIssues.length === 1 ? ' needs' : 'es need'} city/name verification:
-                    </span>
-                    {metadataIssues.slice(0, 4).map((m) => (
-                      <button
-                        key={m.branch.id}
-                        type="button"
-                        onClick={() => onOpenBranchPanel?.(m.branch)}
-                        className="px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900/70 hover:bg-amber-300 dark:hover:bg-amber-800 text-amber-950 dark:text-amber-100 font-mono text-[11px] font-bold underline decoration-dotted cursor-pointer transition-colors"
-                        title={`Open ${m.branch.branch_code} to set City / Name`}
-                      >
-                        {m.branch.branch_code}
-                      </button>
-                    ))}
-                    {metadataIssues.length > 4 && (
-                      <span className="text-[11px]">+{metadataIssues.length - 4} more</span>
-                    )}
+        <div className="space-y-2">
+          <div className="p-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5 min-w-0">
+                {metadataIssues.length > 0 ? (
+                  <>
+                    <div className="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 flex-wrap">
+                      <span>
+                        {metadataIssues.length} branch{metadataIssues.length === 1 ? ' needs' : 'es need'} city/name verification:
+                      </span>
+                      {metadataIssues.slice(0, 4).map((m) => (
+                        <button
+                          key={m.branch.id}
+                          type="button"
+                          onClick={() => onOpenBranchPanel?.(m.branch)}
+                          className="px-1.5 py-0.5 rounded bg-amber-200/80 dark:bg-amber-900/70 hover:bg-amber-300 dark:hover:bg-amber-800 text-amber-950 dark:text-amber-100 font-mono text-[11px] font-bold underline decoration-dotted cursor-pointer transition-colors"
+                          title={`Open ${m.branch.branch_code} to set City / Name`}
+                        >
+                          {m.branch.branch_code}
+                        </button>
+                      ))}
+                      {metadataIssues.length > 4 && (
+                        <span className="text-[11px]">+{metadataIssues.length - 4} more</span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-amber-800/90 dark:text-amber-300/80">
+                      Click {metadataIssues[0]?.branch.branch_code || 'any branch code'} above or click its branch card to set its City/Name, or auto-fix mismatches inferred from branch names.
+                    </div>
+                  </>
+                ) : (
+                  <div className="font-semibold text-emerald-800 dark:text-emerald-200">
+                    {autoFixMessage}
                   </div>
-                  <div className="text-[11px] text-amber-800/90 dark:text-amber-300/80">
-                    Click {metadataIssues[0]?.branch.branch_code || 'any branch code'} above or click its branch card to set its City/Name, or auto-fix mismatches inferred from branch names.
+                )}
+                {metadataIssues.length > 0 && autoFixMessage && (
+                  <div className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                    {autoFixMessage}
                   </div>
-                </>
-              ) : (
-                <div className="font-semibold text-emerald-800 dark:text-emerald-200">
-                  {autoFixMessage}
-                </div>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenBranchPanel && metadataIssues.length > 0 && autoFixableItems.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => onOpenBranchPanel(metadataIssues[0].branch)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  <span>Edit {metadataIssues[0].branch.branch_code}</span>
+                </button>
               )}
-              {metadataIssues.length > 0 && autoFixMessage && (
-                <div className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
-                  {autoFixMessage}
-                </div>
+              {autoFixableItems.length > 0 && (
+                <button
+                  type="button"
+                  disabled={isAutoFixing}
+                  onClick={() => void handleAutoFixAll()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <span>
+                    {isAutoFixing
+                      ? 'Fixing...'
+                      : `Auto-Fix ${autoFixableItems.length} Branch${autoFixableItems.length === 1 ? '' : 'es'}`}
+                  </span>
+                </button>
               )}
             </div>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {onOpenBranchPanel && metadataIssues.length > 0 && autoFixableItems.length === 0 && (
-              <button
-                type="button"
-                onClick={() => onOpenBranchPanel(metadataIssues[0].branch)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
-              >
-                <span>Edit {metadataIssues[0].branch.branch_code}</span>
-              </button>
-            )}
-            {autoFixableItems.length > 0 && (
-              <button
-                type="button"
-                disabled={isAutoFixing}
-                onClick={() => void handleAutoFixAll()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50 shrink-0"
-              >
-                <span>
-                  {isAutoFixing
-                    ? 'Fixing...'
-                    : `Auto-Fix ${autoFixableItems.length} Branch${autoFixableItems.length === 1 ? '' : 'es'}`}
-                </span>
-              </button>
-            )}
-          </div>
+          {autoFixMessage && isAuthSyncError(autoFixMessage) && (
+            <AdminUnlockBanner
+              compact
+              message={autoFixMessage}
+              onUnlocked={() => handleAutoFixAll()}
+            />
+          )}
         </div>
       )}
 

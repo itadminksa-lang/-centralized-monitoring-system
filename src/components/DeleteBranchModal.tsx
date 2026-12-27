@@ -17,6 +17,7 @@ import {
   Loader2,
   ShieldAlert,
 } from 'lucide-react';
+import { AdminUnlockBanner, isAuthSyncError } from './AdminUnlockBanner.js';
 
 export interface BranchToDeleteInfo {
   id: string;
@@ -81,8 +82,7 @@ export const DeleteBranchModal: React.FC<DeleteBranchModalProps> = ({
     setTimeout(() => setIsCopied(false), 2000);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeDelete = async () => {
     if (!isMatch || isDeleting) return;
 
     try {
@@ -95,6 +95,11 @@ export const DeleteBranchModal: React.FC<DeleteBranchModalProps> = ({
     } finally {
       setIsDeleting(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeDelete();
   };
 
   return (
@@ -241,9 +246,18 @@ export const DeleteBranchModal: React.FC<DeleteBranchModalProps> = ({
 
           {/* Error Message if API fails */}
           {errorMessage && (
-            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
-              <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-              <span>{errorMessage}</span>
+            <div className="space-y-2.5">
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                <ShieldAlert className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <span>{errorMessage}</span>
+              </div>
+              {isAuthSyncError(errorMessage) && (
+                <AdminUnlockBanner
+                  compact
+                  message={errorMessage}
+                  onUnlocked={() => executeDelete()}
+                />
+              )}
             </div>
           )}
 

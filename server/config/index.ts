@@ -56,13 +56,25 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
       .map(origin => origin.trim())
       .filter(origin => origin.length > 0);
   } else {
-    // Sensible local development defaults
-    corsAllowedOrigins = [
+    // Sensible local development defaults + live deployed platform origin (Render / APP_URL)
+    const defaultOrigins = new Set<string>([
       'http://localhost:3000',
       'http://127.0.0.1:3000',
       'http://localhost:5173',
       'http://127.0.0.1:5173',
-    ];
+    ]);
+    for (const candidate of [env.APP_URL, env.RENDER_EXTERNAL_URL]) {
+      if (!candidate) continue;
+      try {
+        const parsed = new URL(candidate.trim());
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          defaultOrigins.add(`${parsed.protocol}//${parsed.host}`);
+        }
+      } catch {
+        // Ignore invalid URL env values
+      }
+    }
+    corsAllowedOrigins = Array.from(defaultOrigins);
   }
 
   // Production / default JSON request body limit is consistently 1 MB (1048576 bytes or '1mb')

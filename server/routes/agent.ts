@@ -405,6 +405,7 @@ export function createAgentRouter(
         parseSafeOrigin(req.headers.origin),
         forwardedOrigin,
         config.nodeEnv !== 'test' ? parseSafeOrigin(process.env.APP_URL) : null,
+        config.nodeEnv !== 'test' ? parseSafeOrigin(process.env.RENDER_EXTERNAL_URL) : null,
         parseSafeOrigin(`${safeProto}://${safeHost}`),
       ].filter((u): u is string => Boolean(u));
 

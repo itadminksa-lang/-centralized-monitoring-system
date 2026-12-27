@@ -6,7 +6,7 @@ export interface BranchPingScriptOptions {
 }
 
 function sanitizePsLiteral(value: string): string {
-  return String(value ?? '').replace(/[`$"]/g, '');
+  return String(value ?? '').replace(/[`$"\r\n]/g, '');
 }
 
 export function buildBranchPingPowerShellScript(options: BranchPingScriptOptions): string {
@@ -82,10 +82,12 @@ if ($InstallStartup) {
         Copy-Item -Path $PSCommandPath -Destination $INSTALLED_PS -Force
     }
     $targetScript = if (Test-Path $INSTALLED_PS) { $INSTALLED_PS } else { $PSCommandPath }
+    $escapedTarget = $targetScript.Replace("'", "''")
     $vbsBody = 'Set sh = CreateObject("WScript.Shell")' + [Environment]::NewLine +
-               'sh.Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & "' + $targetScript + '" & """ -SilentWorker", 0, False'
+               'sh.Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""& ([scriptblock]::Create((Get-Content -LiteralPath ''' + $escapedTarget + ''' -Raw))) -SilentWorker""", 0, False'
     Set-Content -Path $STARTUP_VBS -Value $vbsBody -Encoding ASCII
-    (New-Object -ComObject WScript.Shell).Run("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \`"$targetScript\`" -SilentWorker", 0, $false) | Out-Null
+    $launchCmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command \`"& ([scriptblock]::Create((Get-Content -LiteralPath '$escapedTarget' -Raw))) -SilentWorker\`""
+    (New-Object -ComObject WScript.Shell).Run($launchCmd, 0, $false) | Out-Null
     Write-ProbeLog "Installed silent auto-start ($STARTUP_VBS) and started background probe." "Green" $true
     exit 0
 }
@@ -95,7 +97,8 @@ if ($SILENT_DEFAULT -and (-not $SilentWorker) -and (-not $Foreground)) {
     $scriptToRun = $PSCommandPath
     if (-not $scriptToRun) { $scriptToRun = $MyInvocation.MyCommand.Path }
     if ($scriptToRun) {
-        $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \`"$scriptToRun\`" -SilentWorker"
+        $escapedSelf = $scriptToRun.Replace("'", "''")
+        $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command \`"& ([scriptblock]::Create((Get-Content -LiteralPath '$escapedSelf' -Raw))) -SilentWorker\`""
         (New-Object -ComObject WScript.Shell).Run($cmd, 0, $false) | Out-Null
         exit 0
     }
@@ -111,12 +114,16 @@ if (-not $mutexCreated) {
     exit 0
 }
 
-# Ensure TLS 1.2+ on Windows PowerShell 5.1 for HTTPS endpoints
+# Ensure TLS 1.2+ and concurrent sockets on Windows PowerShell 5.1 for HTTPS endpoints
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls13
 } catch {
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 }
+try {
+    [Net.ServicePointManager]::DefaultConnectionLimit = 16
+    [Net.ServicePointManager]::Expect100Continue = $false
+} catch {}
 
 if ($isConsole) {
     Write-Host "==========================================================" -ForegroundColor Cyan
@@ -154,7 +161,9 @@ function Run-PingCheck {
 }
 
 function Run-MultiThreadSpeed {
-    $clients = @()
+    $downloadMbps = $null
+    $uploadMbps   = $null
+    $clients      = @()
     try {
         $streams = 4
         $bytesPerStream = 1048576 # 1 MB per stream = 4 MB total
@@ -162,8 +171,9 @@ function Run-MultiThreadSpeed {
 
         [System.Threading.Tasks.Task[]]$tasks = 1..$streams | ForEach-Object {
             $client = New-Object System.Net.WebClient
+            $client.Headers["User-Agent"] = "AlMujtama-NOC-Agent/1.0"
             $clients += $client
-            $uri = [System.Uri]("\${CHUNK_URL}?bytes=$bytesPerStream&stream=$_&nocache=$([System.DateTime]::UtcNow.Ticks)")
+            $uri = [System.Uri]("$($CHUNK_URL)?bytes=$bytesPerStream&stream=$_&nocache=$([System.DateTime]::UtcNow.Ticks)")
             $client.DownloadDataTaskAsync($uri)
         }
 
@@ -173,26 +183,31 @@ function Run-MultiThreadSpeed {
         $durationSec = [math]::Max($sw.Elapsed.TotalSeconds, 0.05)
         $totalBytes = $streams * $bytesPerStream
         $downloadMbps = [math]::Round((($totalBytes * 8) / ($durationSec * 1000000)), 1)
+    } catch {
+        $downloadMbps = $null
+    } finally {
+        foreach ($c in $clients) { try { $c.Dispose() } catch {} }
+    }
 
+    try {
         $upPayload = New-Object byte[] 393216 # 384 KB
         $upSw = [System.Diagnostics.Stopwatch]::StartNew()
         $upClient = New-Object System.Net.WebClient
         try {
+            $upClient.Headers["User-Agent"] = "AlMujtama-NOC-Agent/1.0"
             $upClient.Headers["Content-Type"] = "application/octet-stream"
-            $upClient.UploadData("\${UPLOAD_URL}?nocache=$([System.DateTime]::UtcNow.Ticks)", $upPayload) | Out-Null
+            $upClient.UploadData("$($UPLOAD_URL)?nocache=$([System.DateTime]::UtcNow.Ticks)", $upPayload) | Out-Null
         } finally {
             $upClient.Dispose()
         }
         $upSw.Stop()
         $upDuration = [math]::Max($upSw.Elapsed.TotalSeconds, 0.05)
         $uploadMbps = [math]::Round(((393216 * 8) / ($upDuration * 1000000)), 1)
-
-        return @{ Download = $downloadMbps; Upload = $uploadMbps }
     } catch {
-        return @{ Download = $null; Upload = $null }
-    } finally {
-        foreach ($c in $clients) { try { $c.Dispose() } catch {} }
+        $uploadMbps = $null
     }
+
+    return @{ Download = $downloadMbps; Upload = $uploadMbps }
 }
 
 $counter = 0
@@ -280,7 +295,7 @@ export function buildSilentOneFileVbsLauncher(options: BranchPingScriptOptions):
 ' ==============================================================================
 Option Explicit
 
-Dim fso, sh, appDir, psPath, ts
+Dim fso, sh, appDir, psPath, psEscaped, ts
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh  = CreateObject("WScript.Shell")
 
@@ -294,18 +309,32 @@ Set ts = fso.CreateTextFile(psPath, True, False)
 ${vbLines}
 ts.Close
 
+psEscaped = Replace(psPath, "'", "''")
 ' Window mode 0 = SW_HIDE (completely invisible, zero flash)
-sh.Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & psPath & """ -SilentWorker", 0, False
+sh.Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""& ([scriptblock]::Create((Get-Content -LiteralPath '" & psEscaped & "' -Raw))) -SilentWorker""", 0, False
 `;
 }
 
-export function buildBranchPingBatchScript(options: { branchCode: string; branchName: string }): string {
+export function buildBranchPingBatchScript(options: {
+  branchCode: string;
+  branchName: string;
+  apiBaseUrl?: string;
+}): string {
   const branchCode = sanitizePsLiteral(options.branchCode || 'PHA-107');
   const branchName = sanitizePsLiteral(options.branchName || 'Branch');
+  const embeddedPs = buildBranchPingPowerShellScript({
+    branchCode,
+    branchName,
+    apiBaseUrl: options.apiBaseUrl || 'https://your-domain.run.app',
+    silentByDefault: false,
+  });
 
-  return `@echo off
+  return `<# :
+@echo off
+setlocal
 :: ==============================================================================
 :: Al-Mujtama NOC Branch Probe Debug Console (${branchCode} - ${branchName})
+:: Works both standalone (single-file) or alongside branch-ping-${branchCode.toLowerCase()}.ps1
 :: ==============================================================================
 title NOC Branch Probe - ${branchCode}
 color 0A
@@ -315,21 +344,34 @@ echo [BRANCH PING AGENT] Starting Foreground Console Probe for ${branchCode}...
 echo ==============================================================================
 cd /d "%~dp0"
 
-if not exist "%~dp0branch-ping-${branchCode.toLowerCase()}.ps1" (
-    if not exist "%~dp0branch-ping.ps1" (
-        color 0C
-        echo.
-        echo [ERROR] Missing script file: branch-ping-${branchCode.toLowerCase()}.ps1
-        echo Place run-ping-${branchCode.toLowerCase()}.bat and branch-ping-${branchCode.toLowerCase()}.ps1 in the same folder.
-        echo.
-        pause
-        exit /b 1
-    )
+where powershell >nul 2>&1
+if %errorlevel% neq 0 (
+    color 0C
+    echo [ERROR] Windows PowerShell is required on this system.
+    echo.
+    pause
+    exit /b 1
 )
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0branch-ping-${branchCode.toLowerCase()}.ps1" -Foreground || powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0branch-ping.ps1" -Foreground
+if exist "%~dp0branch-ping-${branchCode.toLowerCase()}.ps1" (
+    set "PS_TARGET=%~dp0branch-ping-${branchCode.toLowerCase()}.ps1"
+) else if exist "%~dp0branch-ping.ps1" (
+    set "PS_TARGET=%~dp0branch-ping.ps1"
+) else (
+    set "PS_TARGET=%~f0"
+)
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Get-Content -LiteralPath $env:PS_TARGET -Raw))) -Foreground"
+if %errorlevel% neq 0 (
+    color 0C
+    echo.
+    echo [ALERT] Probe terminated with code %errorlevel%.
+)
 
 echo.
 pause
-`;
+exit /b %errorlevel%
+: #>
+
+${embeddedPs}`;
 }

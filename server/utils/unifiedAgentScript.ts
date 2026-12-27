@@ -57,10 +57,12 @@ if ($InstallStartup) {
         Copy-Item -Path $PSCommandPath -Destination $INSTALLED_PS -Force
     }
     $targetScript = if (Test-Path $INSTALLED_PS) { $INSTALLED_PS } else { $PSCommandPath }
+    $escapedTarget = $targetScript.Replace("'", "''")
     $vbsBody = 'Set sh = CreateObject("WScript.Shell")' + [Environment]::NewLine +
-               'sh.Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & "' + $targetScript + '" & """ -SilentWorker", 0, False'
+               'sh.Run "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command ""& ([scriptblock]::Create((Get-Content -LiteralPath ''' + $escapedTarget + ''' -Raw))) -SilentWorker""", 0, False'
     Set-Content -Path $STARTUP_VBS -Value $vbsBody -Encoding ASCII
-    (New-Object -ComObject WScript.Shell).Run("powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \`"$targetScript\`" -SilentWorker -Replace", 0, $false) | Out-Null
+    $launchCmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command \`"& ([scriptblock]::Create((Get-Content -LiteralPath '$escapedTarget' -Raw))) -SilentWorker -Replace\`""
+    (New-Object -ComObject WScript.Shell).Run($launchCmd, 0, $false) | Out-Null
     Write-AgentLog "Installed silent auto-start ($STARTUP_VBS) and started unified background agent." "Green" $true
     exit 0
 }
@@ -70,7 +72,8 @@ if ($SILENT_DEFAULT -and (-not $SilentWorker) -and (-not $Foreground)) {
     $scriptToRun = $PSCommandPath
     if (-not $scriptToRun) { $scriptToRun = $MyInvocation.MyCommand.Path }
     if ($scriptToRun) {
-        $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \`"$scriptToRun\`" -SilentWorker -Replace"
+        $escapedSelf = $scriptToRun.Replace("'", "''")
+        $cmd = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command \`"& ([scriptblock]::Create((Get-Content -LiteralPath '$escapedSelf' -Raw))) -SilentWorker -Replace\`""
         (New-Object -ComObject WScript.Shell).Run($cmd, 0, $false) | Out-Null
         exit 0
     }
@@ -727,7 +730,8 @@ if %errorlevel% neq 0 (
 echo [INFO] Connecting to Central Control Plane API...
 echo [INFO] Keep this console open to view live Printer ^& Internet logs.
 echo.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Expression (Get-Content -LiteralPath '%~f0' -Raw)"
+set "AGENT_SELF=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Invoke-Expression (Get-Content -LiteralPath $env:AGENT_SELF -Raw)"
 if %errorlevel% neq 0 (
     color 0C
     echo.

@@ -33,7 +33,8 @@ export function createApp(
 
   const app = express();
 
-  // 1. Security hardening: hide Express fingerprint
+  // 1. Reverse proxy & security hardening: trust first proxy hop and hide Express fingerprint
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
   // 2. Structured request logging

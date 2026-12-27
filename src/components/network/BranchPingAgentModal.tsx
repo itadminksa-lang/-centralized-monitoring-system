@@ -86,6 +86,7 @@ export const BranchPingAgentModal: React.FC<BranchPingAgentModalProps> = ({
   const batchScript = buildBranchPingBatchScript({
     branchCode,
     branchName,
+    apiBaseUrl,
   });
 
   const copyScriptToClipboard = (text: string) => {

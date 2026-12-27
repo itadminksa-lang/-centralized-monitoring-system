@@ -43,6 +43,7 @@ import {
   CustomColumnDefinition,
 } from '../../types/branchNetwork.js';
 import { getAdminAuthHeaders } from '../../services/adminApi.js';
+import { AdminUnlockBanner, isAuthSyncError } from '../AdminUnlockBanner.js';
 
 interface BranchDetailPanelProps {
   branch: BranchNetworkRecord | null;
@@ -72,7 +73,8 @@ export const BranchDetailPanel: React.FC<BranchDetailPanelProps> = ({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isPinging, setIsPinging] = useState(false);
   const [pingResultMsg, setPingResultMsg] = useState<string | null>(null);
-  const [downloadMsg, setDownloadMsg] = useState<string | null>(null);
+  const [downloadMsg, setDownloadMsg] = useState<{ text: string; isError: boolean } | null>(null);
+  const [lastDownloadFormat, setLastDownloadFormat] = useState<'ps1' | 'vbs' | 'bat'>('ps1');
 
   // Custom field inline edit states
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
@@ -107,8 +109,9 @@ export const BranchDetailPanel: React.FC<BranchDetailPanelProps> = ({
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  const handleDownloadUnifiedAgent = async (format: 'ps1' | 'vbs') => {
+  const handleDownloadUnifiedAgent = async (format: 'ps1' | 'vbs' | 'bat') => {
     setDownloadMsg(null);
+    setLastDownloadFormat(format);
     const code = branch.branch_code.trim();
     const safeTag = code.replace(/[^A-Za-z0-9_-]/g, '_');
     try {
@@ -116,6 +119,7 @@ export const BranchDetailPanel: React.FC<BranchDetailPanelProps> = ({
         branch_code: code,
         customer_code: '343',
         format,
+        base_url: window.location.origin,
       });
       const res = await fetch(`/api/agent/download-windows-agent?${params.toString()}`, {
         method: 'GET',
@@ -130,14 +134,21 @@ export const BranchDetailPanel: React.FC<BranchDetailPanelProps> = ({
       const a = document.createElement('a');
       a.href = url;
       a.download =
-        format === 'ps1' ? `almujtama_agent_${safeTag}.ps1` : `almujtama_silent_${safeTag}.vbs`;
+        format === 'ps1'
+          ? `almujtama_agent_${safeTag}.ps1`
+          : format === 'vbs'
+          ? `almujtama_silent_${safeTag}.vbs`
+          : `run_bixolon_agent_${safeTag}.bat`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setDownloadMsg(`Downloaded ${a.download}`);
+      setDownloadMsg({ text: `Downloaded ${a.download}`, isError: false });
     } catch (err: any) {
-      setDownloadMsg(err?.message || 'Unable to download branch agent');
+      setDownloadMsg({
+        text: err?.message || 'Unable to download branch agent',
+        isError: true,
+      });
     }
   };
 
@@ -875,6 +886,14 @@ export const BranchDetailPanel: React.FC<BranchDetailPanelProps> = ({
                     <Download className="w-3.5 h-3.5" />
                     <span>1-File Silent .vbs</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadUnifiedAgent('bat')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Console (.bat)</span>
+                  </button>
                   {onOpenAgentModal && (
                     <button
                       type="button"
@@ -888,9 +907,24 @@ export const BranchDetailPanel: React.FC<BranchDetailPanelProps> = ({
                 </div>
 
                 {downloadMsg && (
-                  <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                    {downloadMsg}
-                  </p>
+                  <div className="space-y-2">
+                    <p
+                      className={`text-[11px] font-semibold ${
+                        downloadMsg.isError
+                          ? 'text-rose-700 dark:text-rose-300'
+                          : 'text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      {downloadMsg.text}
+                    </p>
+                    {downloadMsg.isError && isAuthSyncError(downloadMsg.text) && (
+                      <AdminUnlockBanner
+                        compact
+                        message={downloadMsg.text}
+                        onUnlocked={() => handleDownloadUnifiedAgent(lastDownloadFormat)}
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             </div>

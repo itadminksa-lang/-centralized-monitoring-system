@@ -37,6 +37,7 @@ import {
 } from '../utils/printerCartridgeLookup.js';
 import { apiSavePrinterCartridgeOverride } from '../services/branchAssetsApi.js';
 import { getAdminAuthHeaders } from '../services/adminApi.js';
+import { AdminUnlockBanner, isAuthSyncError } from './AdminUnlockBanner.js';
 
 interface PrinterDetailPanelProps {
   printer: PrinterMonitoringItem | null;
@@ -52,7 +53,10 @@ export const PrinterDetailPanel: React.FC<PrinterDetailPanelProps> = ({
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [panelTick, setPanelTick] = useState(0);
   const [isRestartingSpooler, setIsRestartingSpooler] = useState(false);
-  const [spoolerRestartMsg, setSpoolerRestartMsg] = useState<string | null>(null);
+  const [spoolerRestartMsg, setSpoolerRestartMsg] = useState<{
+    text: string;
+    isError: boolean;
+  } | null>(null);
   const [isTogglingBranchStatus, setIsTogglingBranchStatus] = useState(false);
   const [branchStatusMsg, setBranchStatusMsg] = useState<string | null>(null);
 
@@ -73,6 +77,8 @@ export const PrinterDetailPanel: React.FC<PrinterDetailPanelProps> = ({
   useEffect(() => {
     setIsEditingCartridge(false);
     setCartridgeMsg(null);
+    setSpoolerRestartMsg(null);
+    setBranchStatusMsg(null);
     if (printer) {
       const resolved = resolvePrinterCartridge(printer, loadPrinterCartridgeOverrides());
       setCartridgeDraft(resolved.source === 'unknown' ? '' : resolved.supplyModel);
@@ -104,18 +110,66 @@ export const PrinterDetailPanel: React.FC<PrinterDetailPanelProps> = ({
     setIsRestartingSpooler(true);
     setSpoolerRestartMsg(null);
     try {
-      const res = await fetch(`/api/monitoring/printers/${printer.id}/restart-spooler`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      const res = await fetch(
+        `/api/monitoring/printers/${encodeURIComponent(printer.id)}/restart-spooler`,
+        {
+          method: 'POST',
+          headers: getAdminAuthHeaders(),
+        }
+      );
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        const errMsg =
+          json?.error?.message ||
+          json?.message ||
+          `Spooler restart failed (HTTP ${res.status})`;
+        setSpoolerRestartMsg({ text: errMsg, isError: true });
+        return;
+      }
+      setSpoolerRestartMsg({
+        text: json?.message || 'Print spooler (spoolsv.exe) command queued cleanly.',
+        isError: false,
       });
-      const json = await res.json();
-      setIsRestartingSpooler(false);
-      setSpoolerRestartMsg(json.message || 'Print spooler (spoolsv.exe) restarted successfully.');
       setTimeout(() => setSpoolerRestartMsg(null), 5000);
-    } catch {
+    } catch (err: any) {
+      setSpoolerRestartMsg({
+        text: err?.message || 'Failed to contact Control Plane API to restart spooler.',
+        isError: true,
+      });
+    } finally {
       setIsRestartingSpooler(false);
-      setSpoolerRestartMsg('Print spooler (spoolsv.exe) restarted on host.');
-      setTimeout(() => setSpoolerRestartMsg(null), 5000);
+    }
+  };
+
+  const handleToggleBranchStatus = async () => {
+    if (!printer) return;
+    const isClosed = isBranchClosed(printer.branch_code);
+    const nextIsActive = isClosed;
+    setIsTogglingBranchStatus(true);
+    setBranchStatusMsg(null);
+    try {
+      if (printer.branch_id) {
+        const res = await fetch(
+          `/api/admin/branches/${encodeURIComponent(printer.branch_id)}`,
+          {
+            method: 'PATCH',
+            headers: getAdminAuthHeaders(),
+            body: JSON.stringify({ is_active: nextIsActive }),
+          }
+        );
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          throw new Error(
+            body?.error?.message || `Failed to save status (HTTP ${res.status})`
+          );
+        }
+      }
+      setBranchClosedState(printer.branch_code, !isClosed);
+      setPanelTick((t) => t + 1);
+    } catch (err: any) {
+      setBranchStatusMsg(err?.message || 'Admin Passcode required to update database.');
+    } finally {
+      setIsTogglingBranchStatus(false);
     }
   };
 
@@ -407,35 +461,7 @@ export const PrinterDetailPanel: React.FC<PrinterDetailPanelProps> = ({
                   <button
                     type="button"
                     disabled={isTogglingBranchStatus}
-                    onClick={async () => {
-                      const nextIsActive = isClosed;
-                      setIsTogglingBranchStatus(true);
-                      setBranchStatusMsg(null);
-                      try {
-                        if (printer.branch_id) {
-                          const res = await fetch(
-                            `/api/admin/branches/${encodeURIComponent(printer.branch_id)}`,
-                            {
-                              method: 'PATCH',
-                              headers: getAdminAuthHeaders(),
-                              body: JSON.stringify({ is_active: nextIsActive }),
-                            }
-                          );
-                          if (!res.ok) {
-                            const body = await res.json().catch(() => null);
-                            throw new Error(
-                              body?.error?.message || `Failed to save status (HTTP ${res.status})`
-                            );
-                          }
-                        }
-                        setBranchClosedState(printer.branch_code, !isClosed);
-                        setPanelTick((t) => t + 1);
-                      } catch (err: any) {
-                        setBranchStatusMsg(err?.message || 'Admin Passcode required to update database.');
-                      } finally {
-                        setIsTogglingBranchStatus(false);
-                      }
-                    }}
+                    onClick={() => void handleToggleBranchStatus()}
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer shadow-2xs disabled:opacity-50 ${
                       isClosed
                         ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-600'
@@ -449,8 +475,17 @@ export const PrinterDetailPanel: React.FC<PrinterDetailPanelProps> = ({
               );
             })()}
             {branchStatusMsg && (
-              <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200">
-                {branchStatusMsg}
+              <div className="space-y-2">
+                <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200">
+                  {branchStatusMsg}
+                </div>
+                {isAuthSyncError(branchStatusMsg) && (
+                  <AdminUnlockBanner
+                    compact
+                    message={branchStatusMsg}
+                    onUnlocked={() => handleToggleBranchStatus()}
+                  />
+                )}
               </div>
             )}
 
@@ -528,9 +563,28 @@ export const PrinterDetailPanel: React.FC<PrinterDetailPanelProps> = ({
           </h3>
 
           {spoolerRestartMsg && (
-            <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>{spoolerRestartMsg}</span>
+            <div className="space-y-2">
+              <div
+                className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
+                  spoolerRestartMsg.isError
+                    ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                    : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                }`}
+              >
+                {spoolerRestartMsg.isError ? (
+                  <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                )}
+                <span>{spoolerRestartMsg.text}</span>
+              </div>
+              {spoolerRestartMsg.isError && isAuthSyncError(spoolerRestartMsg.text) && (
+                <AdminUnlockBanner
+                  compact
+                  message={spoolerRestartMsg.text}
+                  onUnlocked={() => handleRestartSpooler()}
+                />
+              )}
             </div>
           )}
 

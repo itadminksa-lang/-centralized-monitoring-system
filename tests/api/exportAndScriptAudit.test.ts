@@ -351,6 +351,10 @@ test('agent script and onboarding installer do not contain hardcoded tokens or d
   assert.ok(psScript.includes('WScript.Shell'));
   assert.ok(psScript.includes('System.Threading.Mutex'));
   assert.ok(psScript.includes('Tls12'));
+  assert.ok(psScript.includes('DefaultConnectionLimit = 16'));
+  assert.ok(psScript.includes('Expect100Continue = $false'));
+  assert.ok(psScript.includes('scriptblock]::Create'));
+  assert.ok(!psScript.includes('\\${CHUNK_URL}'));
   assert.ok(psScript.includes('Dispose()'));
   assert.ok(psScript.includes('AGENT_AUTH_TOKEN'));
   assert.ok(psScript.includes('https://ops.example.com/api/speedtest/telemetry'));
@@ -364,9 +368,16 @@ test('agent script and onboarding installer do not contain hardcoded tokens or d
   assert.ok(vbsScript.includes('-SilentWorker'));
   assert.ok(vbsScript.includes(', 0, False'));
   assert.ok(vbsScript.includes('branch-ping-s212.ps1'));
+  assert.ok(vbsScript.includes('scriptblock]::Create'));
 
-  const batRunner = buildBranchPingBatchScript({ branchCode: 'S212', branchName: 'Makkah' });
+  const batRunner = buildBranchPingBatchScript({
+    branchCode: 'S212',
+    branchName: 'Makkah',
+    apiBaseUrl: 'https://ops.example.com',
+  });
   assert.ok(batRunner.includes('-Foreground'));
+  assert.ok(batRunner.includes('scriptblock]::Create'));
+  assert.ok(batRunner.includes('https://ops.example.com/api/speedtest/telemetry'));
 });
 
 test('unified per-branch Windows agent endpoint serves all-in-one ps1, silent vbs, and bat scripts', async () => {
@@ -656,7 +667,15 @@ test('admin-authenticated unified agent download embeds agentAuthToken and resol
     const proxiedBody = await proxied.text();
     assert.ok(proxiedBody.includes('$controlPlaneUrl = "https://ops.almujtama.sa"'));
     assert.ok(!proxiedBody.includes('https://localhost:3000'));
+    assert.ok(proxiedBody.includes('scriptblock]::Create'));
   } finally {
     await client.close();
   }
+
+  const { loadServerConfig } = await import('../../server/config/index.js');
+  const renderCfg = loadServerConfig({
+    NODE_ENV: 'production',
+    RENDER_EXTERNAL_URL: 'https://almujtama-noc.onrender.com/dashboard',
+  });
+  assert.ok(renderCfg.corsAllowedOrigins.includes('https://almujtama-noc.onrender.com'));
 });
